@@ -1,13 +1,57 @@
-# TomodachiDrawer.Firmware
-This folder houses the Pico SDK .c code that runs on the RP2040.
+# TomodachiDrawer.Firmware (ESP32-S3)
 
-To be candid, this went through a few versions before I got it working, some which were like 80% ai written.
+Arduino + TinyUSB firmware for the **Waveshare ESP32-S3-Zero** (or any ESP32-S3
+board with a WS2812B NeoPixel).  It replaces the original RP2040/Pico SDK
+implementation while keeping the same TDLD binary protocol and Hori Pokken
+Controller USB identity so the Nintendo Switch accepts it without drivers.
 
-The best part? The ai written versions were overly complicated and had horrifying timing problems.
+## Hardware
 
-The end version is pretty much all my code, except for the rainbow logic which i asked ai to write.
+| Signal      | GPIO |
+|-------------|------|
+| WS2812B LED | 21   |
+| BOOT button | 0    |
+| USB D-/D+   | 19/20 (native, no adapter needed) |
 
-This is simple by design, it is loaded all into ram for speed to avoid the need for wrapping functions in stuff.
+## Two modes
+
+**Normal boot** — USB HID (VID `0x0F0D` / PID `0x0092`, Hori Pokken):
+- Reads the TDLD file from SPIFFS, emulates a Pro Controller, and executes the
+  drawing sequence on the Nintendo Switch.
+
+**Upload mode** (hold BOOT at startup) — USB CDC:
+- Presents as a serial port.  The UI sends the TDLD data using a simple binary
+  protocol (`uint32 LE size` header + raw bytes) and the firmware saves it to
+  SPIFFS.  The LED turns green when done.
+
+## LED colours
+
+| Colour     | Meaning                      |
+|------------|------------------------------|
+| Dim white  | Waiting for Switch to mount  |
+| Yellow ×3  | 3-flash countdown            |
+| Green      | Button held / upload done    |
+| Dim white  | No buttons held (idle)       |
+| Blue       | Upload mode — waiting for PC |
+| Cyan       | Upload mode — PC connected   |
+| Yellow     | Upload mode — receiving data |
+| Red blink  | Error (bad magic / OOM etc.) |
+| Rainbow    | Drawing complete             |
 
 ## Building
-I built this through the vscode Pico SDK which did a lot of the installations on its own and seemed to generally just work™ so that was nice.
+
+```
+# Install PlatformIO (https://platformio.org/)
+cd TomodachiDrawer.Firmware
+pio run            # build
+pio run -t upload  # build + flash (ESP32 must be connected normally)
+```
+
+The first flash must be done via PlatformIO or `esptool.py`.  After that, image
+data is uploaded from the UI without reflashing the firmware.
+
+## Partition layout
+
+A custom `partitions.csv` allocates 2 MB for the app and 6 MB for SPIFFS so
+that TDLD files of up to 6 MB can be stored (typical files are 100–500 KB).
+Requires an **8 MB flash** variant of the ESP32-S3 (e.g. Waveshare ESP32-S3-Zero).

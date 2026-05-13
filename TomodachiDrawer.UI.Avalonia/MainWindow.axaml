@@ -123,9 +123,9 @@
                        Margin="2,0,2,6" />
             <Border Grid.Row="5" Classes="group">
                 <StackPanel Spacing="5">
-                    <TextBlock Classes="header" Text="RP2040 Output" />
-                    <TextBlock x:Name="RP2040StatusLabel"
-                               Text="RP2040 Status: Not Found" />
+                    <TextBlock Classes="header" Text="ESP32 Output" />
+                    <TextBlock x:Name="ESP32StatusLabel"
+                               Text="ESP32 Status: Not Found" />
                     <Grid>
 					        <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -135,43 +135,27 @@
                             HorizontalAlignment="Stretch"
                             Margin="2,0,2,0"
                             Click="OutputExplanationButton_Click" />
-                        <Button Grid.Column="1" Content="In-Game setup Info."
+                        <Button Grid.Column="1" Content="In-Game Setup Info."
                             HorizontalAlignment="Stretch"
                             Margin="2,0,2,0"
                             Click="InGameSetupButton_Click" />
                     </Grid>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0"
-                                x:Name="FlashFirmwareButton"
-                                IsEnabled="False"
-                                Content="Flash Base Firmware"
-                                HorizontalAlignment="Stretch"
-                                Margin="2,0,2,0"
-                                Click="FlashFirmwareButton_Click" />
-                        <Button Grid.Column="1"
-                                x:Name="ExportRP2040Button"
-                                IsEnabled="False"
-                                Content="Export To RP2040!"
-                                FontWeight="Bold"
-                                HorizontalAlignment="Stretch"
-                                Margin="2,0,2,0"
-                                Click="ExportRP2040Button_Click" />
-
-                    </Grid>
-                                            <Button
-                                x:Name="ExportUF2Button"
-                                IsEnabled="False"
-                                Content="Export to .UF2"
-                                FontWeight="Bold"
-                                HorizontalAlignment="Stretch"
-                                Margin="2,0,0,0"
-                                Click="ExportUF2Button_Click"
-                                />
-
+                    <Button
+                            x:Name="ExportESP32Button"
+                            IsEnabled="False"
+                            Content="Export To ESP32!"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Stretch"
+                            Margin="2,0,2,0"
+                            Click="ExportESP32Button_Click" />
+                    <Button
+                            x:Name="ExportTDLDButton"
+                            IsEnabled="False"
+                            Content="Export to .TDLD"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Stretch"
+                            Margin="2,0,0,0"
+                            Click="ExportTDLDButton_Click" />
                 </StackPanel>
             </Border>
         </Grid>

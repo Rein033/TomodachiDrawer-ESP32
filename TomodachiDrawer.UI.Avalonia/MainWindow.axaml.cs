@@ -71,7 +71,7 @@ public partial class MainWindow : Window
         this.Title = $"TomodachiDrawer.UI.Avalonia - {GetVersionString(false)}";
 #endif
 
-        StartRP2040Polling();
+        StartESP32Polling();
         _ = PerformAsyncUpdateCheck();
     }
 
@@ -153,48 +153,44 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 
-    // ── RP2040 polling ────────────────────────────────────────────────
+    // ── ESP32 polling ─────────────────────────────────────────────────────────
 
-    private void StartRP2040Polling()
+    private void StartESP32Polling()
     {
         _ = Task.Run(async () =>
         {
             bool lastState = false;
             while (!_cts.Token.IsCancellationRequested)
             {
-                var path = UF2Flasher.FindRP2040Drive();
+                var port = ESP32Flasher.FindESP32Port();
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     bool hasImage = !string.IsNullOrEmpty(_currentImagePath);
 
-                    // ExportUF2 only needs an image — no RP2040 required
-                    ExportUF2Button.IsEnabled = hasImage;
+                    // ExportTDLD only needs an image — no ESP32 required
+                    ExportTDLDButton.IsEnabled = hasImage && !BusyExporting;
 
-                    if (path != null)
+                    if (port != null)
                     {
-                        RP2040StatusLabel.Text = $"RP2040 found: {path}";
-                        RP2040StatusLabel.Foreground = Brushes.Green;
+                        ESP32StatusLabel.Text = $"ESP32 found: {port}";
+                        ESP32StatusLabel.Foreground = Brushes.Green;
 
-                        FlashFirmwareButton.IsEnabled = !BusyExporting;
-                        ExportRP2040Button.IsEnabled = hasImage && !BusyExporting;
-                        ExportUF2Button.IsEnabled = hasImage && !BusyExporting;
+                        ExportESP32Button.IsEnabled = hasImage && !BusyExporting;
                         if (!lastState)
                         {
-                            AppendLog($"RP2040 connected @ {path}");
+                            AppendLog($"ESP32 (upload mode) connected @ {port}");
                             lastState = true;
                         }
                     }
                     else
                     {
-                        RP2040StatusLabel.Text = "RP2040 not found";
-                        RP2040StatusLabel.Foreground = Brushes.Red;
+                        ESP32StatusLabel.Text = "ESP32 not found (hold BOOT to enter upload mode)";
+                        ESP32StatusLabel.Foreground = Brushes.Red;
 
-                        FlashFirmwareButton.IsEnabled = false;
-                        ExportRP2040Button.IsEnabled = false;
-                        ExportUF2Button.IsEnabled = hasImage && !BusyExporting;
+                        ExportESP32Button.IsEnabled = false;
                         if (lastState)
                         {
-                            AppendLog("RP2040 disconnected...");
+                            AppendLog("ESP32 disconnected.");
                             lastState = false;
                         }
                     }
@@ -254,7 +250,7 @@ public partial class MainWindow : Window
 
         _currentImagePath = path;
         ImagePathBox.Text = path;
-        ExportUF2Button.IsEnabled = true;
+        ExportTDLDButton.IsEnabled = true;
         UpdatePreview();
         TSPTimeLimitUpDown.Value = (decimal)
             CanvasDrawer.GetRecommendedTSPSolveTime(img.Width, img.Height);
@@ -420,7 +416,7 @@ public partial class MainWindow : Window
         return new QuantizerSettings(quantizerName, default, default);
     }
 
-    private async void ExportRP2040Button_Click(object? sender, RoutedEventArgs e)
+    private async void ExportESP32Button_Click(object? sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_currentImagePath))
             return;
@@ -436,12 +432,22 @@ public partial class MainWindow : Window
             return;
         }
 
+        var portName = ESP32Flasher.FindESP32Port();
+        if (portName == null)
+        {
+            _ = ShowMessageAsync("ESP32 not found",
+                "No ESP32 in upload mode was detected.\n\n" +
+                "Hold the BOOT button while plugging in (or while pressing RESET), " +
+                "then release once the LED turns blue.");
+            return;
+        }
+
         var imagePath = _currentImagePath;
-        var denoiser = DenoisingComboBox.SelectedItem?.ToString();
-        var tspLimit = (float)(TSPTimeLimitUpDown.Value ?? 0.5m);
+        var denoiser  = DenoisingComboBox.SelectedItem?.ToString();
+        var tspLimit  = (float)(TSPTimeLimitUpDown.Value ?? 0.5m);
 
         BusyExporting = true;
-        ExportRP2040Button.IsEnabled = false;
+        ExportESP32Button.IsEnabled = false;
         TimeSpan totalTime = TimeSpan.MaxValue;
         var settings = GetQuantizerSettings();
 
@@ -449,10 +455,10 @@ public partial class MainWindow : Window
         {
             string tempPath = Path.Combine(
                 Path.GetTempPath(),
-                $"rp2040output{System.Random.Shared.Next(1000000, 9999999)}.tdld"
+                $"esp32output{System.Random.Shared.Next(1000000, 9999999)}.tdld"
             );
 
-            AppendLog($"Exporting to RP2040 flash ({Path.GetFileName(tempPath)})");
+            AppendLog($"Generating inputs ({Path.GetFileName(tempPath)})…");
             var timingSink = new TimingSink();
             var drawer = new CanvasDrawer(timingSink, _selectedSwitchVersion, AppendLog);
             drawer.ConnectAndConfirmController();
@@ -465,16 +471,10 @@ public partial class MainWindow : Window
             fileSink.Dispose();
 
             var tdldBytes = File.ReadAllBytes(tempPath);
-            var uf2Bytes = UF2Flasher.BuildTDLDUF2(tdldBytes);
-            var drivePath = UF2Flasher.FindRP2040Drive();
+            bool ok = await ESP32Flasher.UploadTDLDAsync(portName, tdldBytes, AppendLog);
 
-            if (uf2Bytes != null && uf2Bytes.Length > 0 && drivePath != null)
-            {
-                File.WriteAllBytes(Path.Combine(drivePath, "tdld_image.uf2"), uf2Bytes);
-                AppendLog(
-                    "Wrote to RP2040 flash. Unplug the RP2040 and plug it into the switch without holding any button."
-                );
-            }
+            if (ok)
+                AppendLog("Upload complete! Unplug the ESP32 and plug it into the Switch without holding BOOT.");
 
             if (File.Exists(tempPath))
                 File.Delete(tempPath);
@@ -482,7 +482,7 @@ public partial class MainWindow : Window
         });
 
         BusyExporting = false;
-        ExportRP2040Button.IsEnabled = true;
+        ExportESP32Button.IsEnabled = true;
 
         SetEstimate(totalTime);
     }
@@ -493,7 +493,7 @@ public partial class MainWindow : Window
         DrawTimeLabel.Text = $"Draw Time Estimate: {estimateStr}";
     }
 
-    private async void ExportUF2Button_Click(object sender, RoutedEventArgs e)
+    private async void ExportTDLDButton_Click(object? sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_currentImagePath))
             return;
@@ -512,10 +512,10 @@ public partial class MainWindow : Window
         var file = await StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions
             {
-                Title = "Save .UF2",
-                DefaultExtension = "uf2",
+                Title = "Save .TDLD",
+                DefaultExtension = "tdld",
                 FileTypeChoices = [
-                    new FilePickerFileType("UF2 Firmware Image") { Patterns = ["*.uf2"] },
+                    new FilePickerFileType("TDLD Drawing Data") { Patterns = ["*.tdld"] },
                     new FilePickerFileType("All Files") { Patterns = ["*.*"] },
                 ],
             }
@@ -526,22 +526,17 @@ public partial class MainWindow : Window
             return;
 
         var imagePath = _currentImagePath;
-        var denoiser = DenoisingComboBox.SelectedItem?.ToString();
-        var tspLimit = (float)(TSPTimeLimitUpDown.Value ?? 0.5m);
+        var denoiser  = DenoisingComboBox.SelectedItem?.ToString();
+        var tspLimit  = (float)(TSPTimeLimitUpDown.Value ?? 0.5m);
 
-        ExportUF2Button.IsEnabled = false;
+        ExportTDLDButton.IsEnabled = false;
         BusyExporting = true;
         TimeSpan totalTime = TimeSpan.MaxValue;
         var settings = GetQuantizerSettings();
 
         await Task.Run(async () =>
         {
-            string tempPath = Path.Combine(
-                Path.GetTempPath(),
-                $"rp2040output{System.Random.Shared.Next(1000000, 9999999)}.tdld"
-            );
-
-            AppendLog($"Exporting to UF2 ({Path.GetFileName(tempPath)})");
+            AppendLog($"Generating TDLD data…");
             var timingSink = new TimingSink();
             var drawer = new CanvasDrawer(timingSink, _selectedSwitchVersion, AppendLog);
             drawer.ConnectAndConfirmController();
@@ -549,88 +544,41 @@ public partial class MainWindow : Window
             await drawer.DrawImage(SKBitmap.Decode(imagePath), settings, denoiser, tspLimit, false);
             AppendLog($"True complete overall time is: {timingSink.TotalTime.TotalSeconds}s");
 
-            var fileSink = new FileControllerSink(tempPath);
+            var fileSink = new FileControllerSink(outputPath);
             timingSink.ReplayTo(fileSink);
             fileSink.Dispose();
 
-            var tdldBytes = File.ReadAllBytes(tempPath);
-            var uf2Bytes = UF2Flasher.BuildTDLDUF2(tdldBytes);
-
-            if (uf2Bytes != null && uf2Bytes.Length > 0)
-            {
-                File.WriteAllBytes(outputPath, uf2Bytes);
-                AppendLog($"Saved UF2 to {outputPath}");
-            }
-
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
+            AppendLog($"Saved TDLD to {outputPath}");
             totalTime = timingSink.TotalTime;
         });
 
-        ExportUF2Button.IsEnabled = true;
+        ExportTDLDButton.IsEnabled = true;
         BusyExporting = false;
 
         SetEstimate(totalTime);
     }
 
-    private void FlashFirmwareButton_Click(object? sender, RoutedEventArgs e)
-    {
-        const string firmwareFile = "TomodachiDrawer.Firmware.uf2";
-        var drivePath = UF2Flasher.FindRP2040Drive();
-
-        if (!File.Exists(firmwareFile))
-        {
-            _ = ShowMessageAsync(
-                "Error flashing base firmware",
-                "For some reason could not locate TomodachiDrawer.Firmware.uf2"
-            );
-            return;
-        }
-        if (drivePath == null)
-        {
-            _ = ShowMessageAsync("Error", "RP2040 not detected. Connect it in BOOT mode first.");
-            return;
-        }
-
-        File.Copy(firmwareFile, Path.Combine(drivePath, firmwareFile), overwrite: true);
-
-        var timeout = System.DateTime.Now.AddSeconds(10);
-        while (UF2Flasher.FindRP2040Drive() != null)
-        {
-            if (System.DateTime.Now > timeout)
-            {
-                _ = ShowMessageAsync(
-                    "Error flashing base firmware",
-                    "Wrote file but expected it to reset itself by now, maybe try doing it manually..?"
-                );
-                return;
-            }
-            Thread.Sleep(500);
-        }
-
-        _ = ShowMessageAsync(
-            "",
-            "Base firmware flashed! You can now use the standard output button to output your images to it!\nIf this is your first time, its likely flashing red. Simply hold BOOT and plug it back in, or hold BOOT and press reset if you have it."
-        );
-        AppendLog("Flashed base firmware to RP2040\r\n");
-    }
-
     private void OutputExplanationButton_Click(object? sender, RoutedEventArgs e)
     {
         _ = ShowMessageAsync(
-            "",
-            "Your RP2040-Zero (or similar) needs two things in its memory (it's flash):\r\n"
-                + "- The code that reads the instructions to draw your image and pipe it to the switch\r\n"
-                + "- The instructions to draw your image.\r\n\r\n\r\n"
-                + "To connect your device for flashing, hold down the \"BOOT\" button and plug it in, or hold \"BOOT\" and press \"RESET\" while it is connected.\r\n\r\n"
-                + "You only need to flash the code/\"firmware\" once.\r\n\r\n"
-                + "You then flash the image data onto it for each image, without needing to reflash the firmware.\r\n\r\n"
-                + "When you first install the firmware, it'll reset itself, flash yellow 3 times, and then flash red.\r\n"
-                + "Flashing red is expected, as that means it cannot find the image data.\r\n"
-                + "Reconnect it using the same \"BOOT\" button steps as described above, load your image, and hit \"Export to RP2040\".\r\n\r\n"
-                + "Again, it will reboot, but now you can unplug it and plug it into your switch.\r\n\r\n"
-                + "YOU MUST HAVE \"Pro Controller Wired Commmunication\" ENABLED.\r\n"
-                + "Go to system settings -> Controllers & Accessories -> Pro Controller Wired Communication\r\n"
+            "ESP32-S3 Setup",
+            "Your ESP32-S3-Zero (or similar) needs two things:\r\n"
+                + "- The firmware (flashed once with esptool or PlatformIO)\r\n"
+                + "- The drawing instructions (.TDLD), uploaded for each image\r\n\r\n"
+                + "── Flashing the firmware (one-time) ──\r\n"
+                + "Build with PlatformIO and run:\r\n"
+                + "  pio run -t upload\r\n"
+                + "or use 'esptool.py' to flash the built .bin files.\r\n\r\n"
+                + "── Uploading image data ──\r\n"
+                + "1. Hold the BOOT button while plugging in the ESP32 (or hold BOOT and press RESET).\r\n"
+                + "2. Release BOOT once the LED turns blue — the device is now in upload mode.\r\n"
+                + "3. Load your image here, then click \"Export To ESP32!\".\r\n"
+                + "4. The LED turns green when the upload is complete.\r\n"
+                + "5. Unplug and plug into the Switch WITHOUT holding BOOT.\r\n\r\n"
+                + "If no TDLD data exists yet, the LED will flash red fast after the 3-flash countdown.\r\n"
+                + "That is expected — just follow the upload steps above.\r\n\r\n"
+                + "YOU MUST HAVE \"Pro Controller Wired Communication\" ENABLED.\r\n"
+                + "Go to System Settings → Controllers & Sensors → Pro Controller Wired Communication\r\n"
         );
     }
 
